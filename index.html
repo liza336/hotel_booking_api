@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hotel Booking</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; color: #222; }
+    header { background: #1f3a5f; color: white; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 22px; }
+    main { max-width: 800px; margin: 20px auto; padding: 0 16px; }
+    .card { background: white; border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+    h2 { margin-top: 0; font-size: 18px; }
+    input { padding: 8px; margin: 4px 4px 4px 0; border: 1px solid #ccc; border-radius: 4px; }
+    button { padding: 8px 14px; background: #1f3a5f; color: white; border: 0; border-radius: 4px; cursor: pointer; }
+    button:hover { background: #2d5286; }
+    button.danger { background: #b3261e; }
+    .room, .booking { border: 1px solid #ddd; border-radius: 6px; padding: 10px; margin: 8px 0; display: flex; justify-content: space-between; align-items: center; }
+    #message { max-width: 800px; margin: 12px auto 0; padding: 0 16px; font-weight: bold; }
+    .ok { color: #1b7a3a; }
+    .error { color: #b3261e; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🏨 Hotel Booking</h1>
+  <button id="logoutBtn" class="hidden" onclick="logout()">Log out</button>
+</header>
+
+<div id="message"></div>
+
+<main>
+  <!-- Login / Register -->
+  <section id="authBox" class="card">
+    <h2>Log in or create an account</h2>
+    <input id="fullName" placeholder="Full name (register only)">
+    <input id="email" type="email" placeholder="Email">
+    <input id="password" type="password" placeholder="Password (min 6)">
+    <br>
+    <button onclick="login()">Log in</button>
+    <button onclick="registerUser()">Register</button>
+  </section>
+
+  <!-- Search -->
+  <section class="card">
+    <h2>Find a room</h2>
+    Check-in <input id="checkIn" type="date">
+    Check-out <input id="checkOut" type="date">
+    Guests <input id="guests" type="number" min="1" value="1" style="width:60px">
+    <button onclick="searchRooms()">Search</button>
+    <div id="results"></div>
+  </section>
+
+  <!-- My bookings -->
+  <section id="bookingsBox" class="card hidden">
+    <h2>My bookings</h2>
+    <div id="bookingsList"></div>
+  </section>
+</main>
+
+<script>
+  let token = localStorage.getItem("token");
+
+  // Shows a message at the top (green = ok, red = error)
+  function show(text, ok = true) {
+    const m = document.getElementById("message");
+    m.textContent = text;
+    m.className = ok ? "ok" : "error";
+  }
+
+  // Makes text safe to put inside HTML
+  function esc(text) {
+    const d = document.createElement("div");
+    d.textContent = text;
+    return d.innerHTML;
+  }
+
+  // Talks to the API, adding the login token when we have one
+  async function api(path, options = {}) {
+    options.headers = options.headers || {};
+    if (token) options.headers["Authorization"] = "Bearer " + token;
+    const res = await fetch(path, options);
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) {
+      let detail = data && data.detail;
+      if (Array.isArray(detail)) detail = detail.map(d => d.msg).join(", ");
+      throw new Error(detail || "Something went wrong");
+    }
+    return data;
+  }
+
+  // Shows or hides parts of the page depending on login state
+  function updateUI() {
+    const loggedIn = !!token;
+    document.getElementById("authBox").classList.toggle("hidden", loggedIn);
+    document.getElementById("bookingsBox").classList.toggle("hidden", !loggedIn);
+    document.getElementById("logoutBtn").classList.toggle("hidden", !loggedIn);
+    if (loggedIn) loadBookings();
+  }
+
+  async function registerUser() {
+    try {
+      await api("/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: document.getElementById("fullName").value,
+          email: document.getElementById("email").value,
+          password: document.getElementById("password").value,
+        }),
+      });
+      show("Account created! Logging you in...");
+      await login();
+    } catch (e) { show(e.message, false); }
+  }
+
+  async function login() {
+    try {
+      const body = new URLSearchParams({
+        username: document.getElementById("email").value,
+        password: document.getElementById("password").value,
+      });
+      const data = await api("/auth/login", { method: "POST", body });
+      token = data.access_token;
+      localStorage.setItem("token", token);
+      show("Logged in!");
+      updateUI();
+    } catch (e) { show(e.message, false); }
+  }
+
+  function logout() {
+    token = null;
+    localStorage.removeItem("token");
+    show("Logged out.");
+    updateUI();
+  }
+
+  async function searchRooms() {
+    const checkIn = document.getElementById("checkIn").value;
+    const checkOut = document.getElementById("checkOut").value;
+    const guests = document.getElementById("guests").value;
+    if (!checkIn || !checkOut) return show("Please pick both dates.", false);
+
+    try {
+      const params = new URLSearchParams({ check_in: checkIn, check_out: checkOut, guests });
+      const rooms = await api("/rooms/available?" + params);
+      const box = document.getElementById("results");
+      if (rooms.length === 0) {
+        box.innerHTML = "<p>No rooms available for those dates.</p>";
+        return;
+      }
+      const nights = (new Date(checkOut) - new Date(checkIn)) / 86400000;
+      box.innerHTML = rooms.map(r => `
+        <div class="room">
+          <div>
+            <strong>Room ${esc(r.room_number)}</strong> (${esc(r.room_type)})<br>
+            Sleeps ${r.capacity} · ${r.price_per_night} per night · Total: ${r.price_per_night * nights}
+          </div>
+          <button onclick="bookRoom(${r.id})">Book</button>
+        </div>`).join("");
+      show(rooms.length + " room(s) available.");
+    } catch (e) { show(e.message, false); }
+  }
+
+  async function bookRoom(roomId) {
+    if (!token) return show("Please log in first to book.", false);
+    try {
+      await api("/bookings/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          room_id: roomId,
+          check_in: document.getElementById("checkIn").value,
+          check_out: document.getElementById("checkOut").value,
+        }),
+      });
+      show("Booking confirmed!");
+      document.getElementById("results").innerHTML = "";
+      loadBookings();
+    } catch (e) { show(e.message, false); }
+  }
+
+  async function loadBookings() {
+    try {
+      const bookings = await api("/bookings/");
+      const box = document.getElementById("bookingsList");
+      if (bookings.length === 0) {
+        box.innerHTML = "<p>You have no bookings yet.</p>";
+        return;
+      }
+      box.innerHTML = bookings.map(b => `
+        <div class="booking">
+          <div>
+            <strong>Room #${b.room_id}</strong> · ${b.check_in} to ${b.check_out}<br>
+            Total: ${b.total_price} · Status: ${esc(b.status)}
+          </div>
+          ${b.status === "confirmed" ? `<button class="danger" onclick="cancelBooking(${b.id})">Cancel</button>` : ""}
+        </div>`).join("");
+    } catch (e) {
+      // An old or invalid token: log the user out cleanly
+      token = null;
+      localStorage.removeItem("token");
+      updateUI();
+      show("Please log in again.", false);
+    }
+  }
+
+  async function cancelBooking(id) {
+    try {
+      await api("/bookings/" + id + "/cancel", { method: "PATCH" });
+      show("Booking cancelled.");
+      loadBookings();
+    } catch (e) { show(e.message, false); }
+  }
+
+  // Don't allow picking dates in the past
+  const today = new Date().toISOString().split("T")[0];
+  document.getElementById("checkIn").min = today;
+  document.getElementById("checkOut").min = today;
+
+  updateUI();
+</script>
+</body>
+</html>
